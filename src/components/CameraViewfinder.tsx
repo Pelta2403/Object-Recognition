@@ -3,14 +3,18 @@ import { CAFE_SCENE_URL } from '../types';
 
 interface CameraViewfinderProps {
   isAnalyzing: boolean;
+  historyCount: number;
   onOpenSettings: () => void;
+  onOpenHistory: () => void;
   onCaptureSample: () => void;
   onCaptureImage: (dataUrl: string, mimeType: string) => void;
 }
 
 export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
   isAnalyzing,
+  historyCount,
   onOpenSettings,
+  onOpenHistory,
   onCaptureSample,
   onCaptureImage,
 }) => {
@@ -268,6 +272,19 @@ export const CameraViewfinder: React.FC<CameraViewfinderProps> = ({
               {statusText}
             </span>
           </div>
+
+          {/* Subtle Scan History Button inside Viewfinder */}
+          <button
+            type="button"
+            onClick={onOpenHistory}
+            aria-label={`Scan history (${historyCount} saved)`}
+            title="Scan history"
+            className="absolute bottom-gutter-lg left-gutter-lg inline-flex items-center justify-center w-11 h-11 rounded-full bg-dark-scrim/65 text-dark-on-surface border border-light-on-primary/20 backdrop-blur-sm transition-colors duration-state-change ease-state-change hover:bg-dark-scrim/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-headline-md" aria-hidden="true">
+              history
+            </span>
+          </button>
 
           {/* Subtle Live Camera Toggle inside Viewfinder */}
           <button

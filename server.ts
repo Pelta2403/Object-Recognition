@@ -21,6 +21,8 @@ type BoxColor = (typeof BOX_COLORS)[number];
 interface RawDetectedObject {
   label?: string;
   confidence?: number;
+  category?: string;
+  description?: string;
   box_2d?: number[];
 }
 
@@ -28,6 +30,8 @@ interface NormalizedDetectedObject {
   id: string;
   label: string;
   confidence: number;
+  category?: string;
+  description?: string;
   color: BoxColor;
   box: {
     left: number;
@@ -73,7 +77,15 @@ function clampPercent(value: number): number {
 function normalizeObjects(raw: RawDetectedObject[]): NormalizedDetectedObject[] {
   const valid = raw
     .filter(
-      (item): item is { label: string; confidence: number; box_2d: number[] } =>
+      (
+        item
+      ): item is {
+        label: string;
+        confidence: number;
+        category?: string;
+        description?: string;
+        box_2d: number[];
+      } =>
         typeof item?.label === 'string' &&
         item.label.trim().length > 0 &&
         typeof item?.confidence === 'number' &&
@@ -106,9 +118,20 @@ function normalizeObjects(raw: RawDetectedObject[]): NormalizedDetectedObject[] 
       const rawConf = item.confidence <= 1 ? item.confidence * 100 : item.confidence;
       const confidence = Math.round(Math.max(0, Math.min(100, rawConf)) * 10) / 10;
 
+      const category =
+        typeof item.category === 'string' && item.category.trim().length > 0
+          ? item.category.trim().slice(0, 32)
+          : undefined;
+      const description =
+        typeof item.description === 'string' && item.description.trim().length > 0
+          ? item.description.trim().slice(0, 140)
+          : undefined;
+
       return {
         label: item.label.trim().slice(0, 40),
         confidence,
+        ...(category ? { category } : {}),
+        ...(description ? { description } : {}),
         box: {
           left: Math.round(left * 10) / 10,
           top: Math.round(top * 10) / 10,
@@ -124,6 +147,8 @@ function normalizeObjects(raw: RawDetectedObject[]): NormalizedDetectedObject[] 
     id: `obj-${idx}-${item.label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     label: item.label,
     confidence: item.confidence,
+    ...(item.category ? { category: item.category } : {}),
+    ...(item.description ? { description: item.description } : {}),
     color: BOX_COLORS[idx % BOX_COLORS.length],
     box: item.box,
   }));
@@ -269,7 +294,7 @@ async function detectWithRetry(ai: GoogleGenAI, base64: string, mimeType: string
         thinking_level: 'minimal',
       },
       system_instruction:
-        'You are a precise object detection engine. Identify the most prominent distinct physical objects visible in the image (up to 8). For each object return a concise title-case label (1-2 words), an honest confidence percentage from 0 to 100, and tight normalized bounding box coordinates [ymin, xmin, ymax, xmax] scaled from 0 to 1000.',
+        'You are a precise object detection engine. Identify the most prominent distinct physical objects visible in the image (up to 8). For each object return a concise title-case label (1-2 words), a short category (1-2 words in Title Case, such as Electronics, Drinkware, Furniture, Plant, Accessory), a brief 1-sentence visual description (under 15 words), an honest confidence percentage from 0 to 100, and tight normalized bounding box coordinates [ymin, xmin, ymax, xmax] scaled from 0 to 1000.',
       input: [
         {
           type: 'image',
@@ -278,7 +303,7 @@ async function detectWithRetry(ai: GoogleGenAI, base64: string, mimeType: string
         },
         {
           type: 'text',
-          text: 'Detect the prominent objects in this image and return their bounding boxes and confidence percentages.',
+          text: 'Detect the prominent objects in this image and return their bounding boxes, confidence percentages, categories, and brief descriptions.',
         },
       ],
       response_format: {
@@ -296,6 +321,14 @@ async function detectWithRetry(ai: GoogleGenAI, base64: string, mimeType: string
                     type: 'string',
                     description: 'Concise 1-2 word object label in Title Case.',
                   },
+                  category: {
+                    type: 'string',
+                    description: 'Short 1-2 word category in Title Case.',
+                  },
+                  description: {
+                    type: 'string',
+                    description: 'Brief 1-sentence visual description under 15 words.',
+                  },
                   confidence: {
                     type: 'number',
                     description: 'Confidence score from 0 to 100.',
@@ -307,7 +340,7 @@ async function detectWithRetry(ai: GoogleGenAI, base64: string, mimeType: string
                       'Bounding box coordinates [ymin, xmin, ymax, xmax] scaled 0 to 1000.',
                   },
                 },
-                required: ['label', 'confidence', 'box_2d'],
+                required: ['label', 'category', 'description', 'confidence', 'box_2d'],
               },
             },
           },

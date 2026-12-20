@@ -5,8 +5,11 @@ interface DetectionResultsProps {
   result: ScanResult;
   settings: OpticSettings;
   isAnalyzing: boolean;
+  isSaved: boolean;
+  backLabel?: string;
   onBack: () => void;
   onOpenSettings: () => void;
+  onSaveScan?: () => void;
   onRetry?: () => void;
 }
 
@@ -14,8 +17,11 @@ export const DetectionResults: React.FC<DetectionResultsProps> = ({
   result,
   settings,
   isAnalyzing,
+  isSaved,
+  backLabel = 'Back to camera',
   onBack,
   onOpenSettings,
+  onSaveScan,
   onRetry,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -57,12 +63,23 @@ export const DetectionResults: React.FC<DetectionResultsProps> = ({
     }, 2400);
   };
 
+  const handleSaveClick = () => {
+    if (!onSaveScan || isSaved) return;
+    onSaveScan();
+    triggerToast('Saved to scan history');
+  };
+
   const handleShare = async () => {
-    const lines = visibleObjects.map((obj) =>
-      settings.showConfidence
-        ? `- ${obj.label} (${obj.confidence.toFixed(1)}%)`
-        : `- ${obj.label}`
-    );
+    const lines = visibleObjects.map((obj) => {
+      const meta = [
+        obj.category,
+        settings.showConfidence ? `${obj.confidence.toFixed(1)}%` : undefined,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      const header = meta ? `- ${obj.label} (${meta})` : `- ${obj.label}`;
+      return obj.description ? `${header}: ${obj.description}` : header;
+    });
     const summaryText =
       lines.length > 0
         ? `Optic Detection Results (${lines.length} found):\n${lines.join('\n')}`
@@ -93,9 +110,7 @@ export const DetectionResults: React.FC<DetectionResultsProps> = ({
     }
   };
 
-  const countLabel = isAnalyzing
-    ? 'Scanning...'
-    : `${visibleObjects.length} found`;
+  const countLabel = isAnalyzing ? 'Scanning...' : `${visibleObjects.length} found`;
 
   return (
     <div className="min-h-[100dvh] w-full max-w-md mx-auto flex flex-col justify-between bg-light-surface dark:bg-dark-surface px-page-margin py-gutter-lg gap-gutter-lg animate-surface-in">
@@ -104,7 +119,7 @@ export const DetectionResults: React.FC<DetectionResultsProps> = ({
         <button
           type="button"
           onClick={onBack}
-          aria-label="Back to camera"
+          aria-label={backLabel}
           className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant transition-colors duration-state-change ease-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container-highest focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer shrink-0"
         >
           <span className="material-symbols-outlined text-headline-md" aria-hidden="true">
@@ -200,13 +215,29 @@ export const DetectionResults: React.FC<DetectionResultsProps> = ({
 
         {/* Detected Objects List */}
         <section className="flex flex-col gap-gutter-sm" aria-label="Detected objects">
-          <div className="flex items-center justify-between px-gutter-xs">
+          <div className="flex items-center justify-between gap-gutter-sm px-gutter-xs">
             <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">
               Detected Objects
             </h2>
-            <span className="font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              {countLabel}
-            </span>
+            <div className="flex items-center gap-gutter-md">
+              <span className="font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap">
+                {countLabel}
+              </span>
+              {!isAnalyzing && !result.error && result.objects.length > 0 && onSaveScan && (
+                <button
+                  type="button"
+                  onClick={handleSaveClick}
+                  disabled={isSaved}
+                  className={`font-label text-label-sm whitespace-nowrap transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded ${
+                    isSaved
+                      ? 'text-light-on-surface-variant dark:text-dark-on-surface-variant cursor-default'
+                      : 'text-light-primary dark:text-dark-primary hover:underline cursor-pointer'
+                  }`}
+                >
+                  {isSaved ? 'Saved' : 'Save scan'}
+                </button>
+              )}
+            </div>
           </div>
 
           {isAnalyzing ? (
@@ -214,20 +245,26 @@ export const DetectionResults: React.FC<DetectionResultsProps> = ({
               {[0, 1, 2].map((i) => (
                 <div
                   key={i}
-                  className="px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md animate-pulse"
+                  className="px-gutter-lg py-gutter-md flex flex-col gap-gutter-xs animate-pulse"
                 >
-                  <div className="flex items-center gap-gutter-md">
-                    <span className="w-3 h-3 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high" />
-                    <span className="h-4 w-28 rounded bg-light-surface-container-high dark:bg-dark-surface-container-high" />
+                  <div className="flex items-center justify-between gap-gutter-md">
+                    <div className="flex items-center gap-gutter-md">
+                      <span className="w-3 h-3 rounded-full bg-light-surface-container-high dark:bg-dark-surface-container-high" />
+                      <span className="h-4 w-28 rounded bg-light-surface-container-high dark:bg-dark-surface-container-high" />
+                    </div>
+                    <span className="h-4 w-12 rounded bg-light-surface-container-high dark:bg-dark-surface-container-high" />
                   </div>
-                  <span className="h-4 w-12 rounded bg-light-surface-container-high dark:bg-dark-surface-container-high" />
+                  <span className="h-3 w-3/4 ml-7 rounded bg-light-surface-container-high dark:bg-dark-surface-container-high" />
                 </div>
               ))}
             </div>
           ) : result.error ? (
             <div className="rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant px-gutter-lg py-gutter-lg flex flex-col gap-gutter-sm">
               <div className="flex items-start gap-gutter-sm text-light-error dark:text-dark-error">
-                <span className="material-symbols-outlined text-headline-md shrink-0" aria-hidden="true">
+                <span
+                  className="material-symbols-outlined text-headline-md shrink-0"
+                  aria-hidden="true"
+                >
                   error
                 </span>
                 <p className="font-body text-body-md">{result.error}</p>
@@ -247,7 +284,7 @@ export const DetectionResults: React.FC<DetectionResultsProps> = ({
                   onClick={onBack}
                   className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant hover:underline cursor-pointer"
                 >
-                  Return to camera
+                  {backLabel}
                 </button>
               </div>
             </div>
@@ -277,25 +314,48 @@ export const DetectionResults: React.FC<DetectionResultsProps> = ({
                       type="button"
                       onClick={() => handleToggleBox(obj.id)}
                       aria-pressed={isSelected}
-                      className={`w-full min-h-[48px] px-gutter-lg py-gutter-md flex items-center justify-between gap-gutter-md text-left transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline-none focus-visible:bg-light-surface-container dark:focus-visible:bg-dark-surface-container cursor-pointer ${
+                      className={`w-full min-h-[56px] px-gutter-lg py-gutter-md flex flex-col gap-gutter-xs text-left transition-colors duration-state-change hover:bg-light-surface-container dark:hover:bg-dark-surface-container focus-visible:outline-none focus-visible:bg-light-surface-container dark:focus-visible:bg-dark-surface-container cursor-pointer ${
                         isSelected
                           ? 'bg-light-surface-container dark:bg-dark-surface-container'
                           : ''
                       } ${isDimmed ? 'opacity-60' : 'opacity-100'}`}
                     >
-                      <div className="flex items-center gap-gutter-md min-w-0">
-                        <span
-                          className={`w-3 h-3 rounded-full ${palette.dot} shrink-0`}
-                          aria-hidden="true"
-                        />
-                        <span className="font-body text-body-lg text-light-on-surface dark:text-dark-on-surface truncate">
-                          {obj.label}
-                        </span>
+                      <div className="w-full flex items-center justify-between gap-gutter-md">
+                        <div className="flex items-center gap-gutter-md min-w-0">
+                          <span
+                            className={`w-3 h-3 rounded-full ${palette.dot} shrink-0`}
+                            aria-hidden="true"
+                          />
+                          <div className="flex items-baseline gap-gutter-xs min-w-0 flex-wrap">
+                            <span className="font-body text-body-lg text-light-on-surface dark:text-dark-on-surface truncate">
+                              {obj.label}
+                            </span>
+                            {obj.category && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="text-light-on-surface-variant/60 dark:text-dark-on-surface-variant/60 font-body text-body-md"
+                                >
+                                  ·
+                                </span>
+                                <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant whitespace-nowrap">
+                                  {obj.category}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        {settings.showConfidence && (
+                          <span className="font-mono text-mono-md tabular-nums text-light-primary dark:text-dark-primary shrink-0">
+                            {obj.confidence.toFixed(1)}%
+                          </span>
+                        )}
                       </div>
-                      {settings.showConfidence && (
-                        <span className="font-mono text-mono-md tabular-nums text-light-primary dark:text-dark-primary shrink-0">
-                          {obj.confidence.toFixed(1)}%
-                        </span>
+
+                      {obj.description && (
+                        <p className="pl-6 font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant leading-snug">
+                          {obj.description}
+                        </p>
                       )}
                     </button>
                   </li>
@@ -306,7 +366,7 @@ export const DetectionResults: React.FC<DetectionResultsProps> = ({
         </section>
       </main>
 
-      {/* Share Confirmation Toast */}
+      {/* Share / Save Confirmation Toast */}
       {showToast && (
         <div
           role="status"

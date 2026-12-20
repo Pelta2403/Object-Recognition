@@ -1,4 +1,4 @@
-export type Screen = 'camera' | 'results' | 'settings';
+export type Screen = 'camera' | 'results' | 'history' | 'settings';
 
 export type BoxColor = 'blue' | 'amber' | 'emerald' | 'violet';
 
@@ -13,6 +13,8 @@ export interface DetectedObject {
   id: string;
   label: string;
   confidence: number; // 0-100
+  category?: string;
+  description?: string;
   color: BoxColor;
   box: BoundingBox;
   labelAlign?: 'left' | 'right';
@@ -25,11 +27,22 @@ export interface OpticSettings {
 }
 
 export interface ScanResult {
+  id?: string;
   imageUrl: string;
   imageAlt: string;
   objects: DetectedObject[];
   isSampleScene: boolean;
   error?: string;
+}
+
+export interface SavedScan {
+  id: string;
+  timestamp: number;
+  title: string;
+  thumbnailUrl: string;
+  imageAlt: string;
+  objects: DetectedObject[];
+  isSampleScene: boolean;
 }
 
 export const DEFAULT_SETTINGS: OpticSettings = {
@@ -46,6 +59,8 @@ export const SAMPLE_DETECTIONS: DetectedObject[] = [
     id: 'laptop',
     label: 'Laptop',
     confidence: 99.1,
+    category: 'Electronics',
+    description: 'Open silver laptop resting at the center of the cafe table.',
     color: 'blue',
     box: { left: 17, top: 13, width: 65, height: 44 },
     labelAlign: 'left',
@@ -54,6 +69,8 @@ export const SAMPLE_DETECTIONS: DetectedObject[] = [
     id: 'cup',
     label: 'Espresso Cup',
     confidence: 96.8,
+    category: 'Drinkware',
+    description: 'Small ceramic espresso cup placed beside the laptop.',
     color: 'amber',
     box: { left: 3, top: 44, width: 25, height: 17 },
     labelAlign: 'left',
@@ -62,6 +79,8 @@ export const SAMPLE_DETECTIONS: DetectedObject[] = [
     id: 'plant',
     label: 'Succulent',
     confidence: 94.3,
+    category: 'Plant',
+    description: 'Compact potted succulent sitting on the right side of the table.',
     color: 'emerald',
     box: { left: 72, top: 40, width: 25, height: 22 },
     labelAlign: 'right',
@@ -70,6 +89,8 @@ export const SAMPLE_DETECTIONS: DetectedObject[] = [
     id: 'glasses',
     label: 'Eyeglasses',
     confidence: 91.7,
+    category: 'Accessory',
+    description: 'Framed prescription glasses resting in the foreground.',
     color: 'violet',
     box: { left: 42, top: 61, width: 35, height: 19 },
     labelAlign: 'left',
