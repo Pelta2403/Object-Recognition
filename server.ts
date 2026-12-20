@@ -4,6 +4,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
 dotenv.config({ path: '.env' });
@@ -43,8 +44,28 @@ interface NormalizedDetectedObject {
 
 interface ApiErrorLike {
   status?: number;
+  statusCode?: number;
   code?: number | string;
   message?: string;
+  body?: string;
+}
+
+const DETECTION_MODELS = ['gemini-3.5-flash-lite', 'gemini-helium'] as const;
+const MAX_CACHE_ENTRIES = 32;
+const detectionCache = new Map<string, NormalizedDetectedObject[]>();
+
+function getCacheKey(base64: string, mimeType: string): string {
+  return crypto.createHash('sha256').update(mimeType).update(':').update(base64).digest('hex');
+}
+
+function setCachedDetection(key: string, objects: NormalizedDetectedObject[]): void {
+  if (detectionCache.has(key)) {
+    detectionCache.delete(key);
+  } else if (detectionCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = detectionCache.keys().next().value;
+    if (oldestKey) detectionCache.delete(oldestKey);
+  }
+  detectionCache.set(key, objects);
 }
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -227,28 +248,43 @@ function extractApiError(err: unknown): { status: number; message: string } {
       : typeof errObj.message === 'string'
         ? errObj.message
         : 'Object detection failed.';
-  const numericStatus = typeof errObj.status === 'number' ? errObj.status : 0;
+  const rawBody = typeof errObj.body === 'string' ? errObj.body : '';
+  const combined = `${rawMessage} ${rawBody}`;
+  const lowerCombined = combined.toLowerCase();
+  const numericStatus =
+    typeof errObj.status === 'number'
+      ? errObj.status
+      : typeof errObj.statusCode === 'number'
+        ? errObj.statusCode
+        : 0;
 
   if (
     numericStatus === 400 ||
-    rawMessage.includes('API_KEY_INVALID') ||
-    rawMessage.toLowerCase().includes('api key not valid')
+    combined.includes('API_KEY_INVALID') ||
+    lowerCombined.includes('api key not valid')
   ) {
     return {
       status: 400,
       message: 'API key is invalid. Please check your key in Settings > Secrets.',
     };
   }
-  if (numericStatus === 403 || rawMessage.includes('PERMISSION_DENIED')) {
+  if (numericStatus === 403 || combined.includes('PERMISSION_DENIED')) {
     return {
       status: 403,
       message: 'Permission denied by the detection API. Check your key in Settings > Secrets.',
     };
   }
-  if (numericStatus === 429 || rawMessage.includes('RESOURCE_EXHAUSTED')) {
+  if (
+    numericStatus === 429 ||
+    combined.includes('RESOURCE_EXHAUSTED') ||
+    combined.includes('too_many_requests') ||
+    lowerCombined.includes('rate limit')
+  ) {
+    const retryMatch = combined.match(/retry in\s+([0-9a-zA-Z\s]+?)(?:\s+or\b|\.|")/i);
+    const retryHint = retryMatch ? ` Retry in ${retryMatch[1].trim()}` : ' Please try again later';
     return {
       status: 429,
-      message: 'Rate limit or quota reached. Please wait a moment or check your billing plan in Settings > Secrets.',
+      message: `API quota or rate limit exceeded.${retryHint} or select a billing-enabled API key in Settings > Secrets.`,
     };
   }
   if (numericStatus >= 400 && numericStatus < 600) {
@@ -285,80 +321,98 @@ function parseImagePayload(imageBase64: string, mimeType: unknown): {
   return { base64: cleaned, mimeType: safeMime };
 }
 
-async function detectWithRetry(ai: GoogleGenAI, base64: string, mimeType: string) {
-  const call = () =>
-    ai.interactions.create({
-      model: 'gemini-helium',
-      store: false,
-      generation_config: {
-        thinking_level: 'minimal',
+async function callDetectionModel(
+  ai: GoogleGenAI,
+  model: string,
+  base64: string,
+  mimeType: string
+) {
+  return ai.interactions.create({
+    model,
+    store: false,
+    generation_config: {
+      thinking_level: 'minimal',
+    },
+    system_instruction:
+      'You are a precise object detection engine. Identify the most prominent distinct physical objects visible in the image (up to 8). For each object return a concise title-case label (1-2 words), a short category (1-2 words in Title Case, such as Electronics, Drinkware, Furniture, Plant, Accessory), a brief 1-sentence visual description (under 15 words), an honest confidence percentage from 0 to 100, and tight normalized bounding box coordinates [ymin, xmin, ymax, xmax] scaled from 0 to 1000.',
+    input: [
+      {
+        type: 'image',
+        mime_type: mimeType,
+        data: base64,
       },
-      system_instruction:
-        'You are a precise object detection engine. Identify the most prominent distinct physical objects visible in the image (up to 8). For each object return a concise title-case label (1-2 words), a short category (1-2 words in Title Case, such as Electronics, Drinkware, Furniture, Plant, Accessory), a brief 1-sentence visual description (under 15 words), an honest confidence percentage from 0 to 100, and tight normalized bounding box coordinates [ymin, xmin, ymax, xmax] scaled from 0 to 1000.',
-      input: [
-        {
-          type: 'image',
-          mime_type: mimeType,
-          data: base64,
-        },
-        {
-          type: 'text',
-          text: 'Detect the prominent objects in this image and return their bounding boxes, confidence percentages, categories, and brief descriptions.',
-        },
-      ],
-      response_format: {
+      {
         type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            objects: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  label: {
-                    type: 'string',
-                    description: 'Concise 1-2 word object label in Title Case.',
-                  },
-                  category: {
-                    type: 'string',
-                    description: 'Short 1-2 word category in Title Case.',
-                  },
-                  description: {
-                    type: 'string',
-                    description: 'Brief 1-sentence visual description under 15 words.',
-                  },
-                  confidence: {
-                    type: 'number',
-                    description: 'Confidence score from 0 to 100.',
-                  },
-                  box_2d: {
-                    type: 'array',
-                    items: { type: 'number' },
-                    description:
-                      'Bounding box coordinates [ymin, xmin, ymax, xmax] scaled 0 to 1000.',
-                  },
+        text: 'Detect the prominent objects in this image and return their bounding boxes, confidence percentages, categories, and brief descriptions.',
+      },
+    ],
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          objects: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                label: {
+                  type: 'string',
+                  description: 'Concise 1-2 word object label in Title Case.',
                 },
-                required: ['label', 'category', 'description', 'confidence', 'box_2d'],
+                category: {
+                  type: 'string',
+                  description: 'Short 1-2 word category in Title Case.',
+                },
+                description: {
+                  type: 'string',
+                  description: 'Brief 1-sentence visual description under 15 words.',
+                },
+                confidence: {
+                  type: 'number',
+                  description: 'Confidence score from 0 to 100.',
+                },
+                box_2d: {
+                  type: 'array',
+                  items: { type: 'number' },
+                  description:
+                    'Bounding box coordinates [ymin, xmin, ymax, xmax] scaled 0 to 1000.',
+                },
               },
+              required: ['label', 'category', 'description', 'confidence', 'box_2d'],
             },
           },
-          required: ['objects'],
         },
+        required: ['objects'],
       },
-    });
+    },
+  });
+}
 
-  try {
-    return await call();
-  } catch (err) {
-    const { status } = extractApiError(err);
-    if (status === 429 || status >= 500) {
-      await new Promise((resolve) => setTimeout(resolve, 600));
-      return await call();
+async function detectWithFallback(ai: GoogleGenAI, base64: string, mimeType: string) {
+  let lastError: unknown;
+  for (let i = 0; i < DETECTION_MODELS.length; i++) {
+    const model = DETECTION_MODELS[i];
+    try {
+      return await callDetectionModel(ai, model, base64, mimeType);
+    } catch (err) {
+      lastError = err;
+      const { status } = extractApiError(err);
+      const hasFallback = i < DETECTION_MODELS.length - 1;
+
+      // Never auto-retry 429 on the same model to avoid draining daily quota.
+      if (status === 404 && hasFallback) {
+        continue;
+      }
+      if (status >= 500 && status < 600) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        return await callDetectionModel(ai, model, base64, mimeType);
+      }
+      throw err;
     }
-    throw err;
   }
+  throw lastError;
 }
 
 async function startServer() {
@@ -393,6 +447,13 @@ async function startServer() {
         return;
       }
 
+      const cacheKey = getCacheKey(parsedImage.base64, parsedImage.mimeType);
+      const cached = detectionCache.get(cacheKey);
+      if (cached) {
+        res.json({ objects: cached });
+        return;
+      }
+
       const ai = getAiClient();
       if (!ai) {
         res.status(503).json({
@@ -401,10 +462,14 @@ async function startServer() {
         return;
       }
 
-      const interaction = await detectWithRetry(ai, parsedImage.base64, parsedImage.mimeType);
+      const interaction = await detectWithFallback(ai, parsedImage.base64, parsedImage.mimeType);
       const rawText = extractResponseText(interaction);
       const rawObjects = parseDetectionJson(rawText);
       const objects = normalizeObjects(rawObjects);
+
+      if (objects.length > 0) {
+        setCachedDetection(cacheKey, objects);
+      }
 
       res.json({ objects });
     } catch (err: unknown) {
@@ -415,11 +480,34 @@ async function startServer() {
   });
 
   if (!IS_PROD) {
+    process.env.DISABLE_HMR = process.env.DISABLE_HMR ?? 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+      },
       appType: 'spa',
     });
+
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patched = result.code.replace(
+          'await wsTransport.connect(handlers);',
+          'return;'
+        );
+        res.type('application/javascript').send(patched);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');

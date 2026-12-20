@@ -32,7 +32,7 @@ Optic is a mobile-first object detection web app built with React, Vite, Tailwin
 
 - **Frontend**: React 19, TypeScript, Vite 8, Tailwind CSS v4 (`@custom-variant dark`)
 - **Backend**: Express 4 running in `server.ts` (serves Vite middleware in dev and `dist/` in production)
-- **AI Detection**: `@google/genai` SDK via the Interactions API (`ai.interactions.create`, model `gemini-helium`, structured JSON output)
+- **AI Detection**: `@google/genai` SDK via the Interactions API (`ai.interactions.create`, model `gemini-3.5-flash-lite`, structured JSON output)
 - **Typography & Icons**: Red Hat Text, Instrument Sans, Source Code Pro, Material Symbols Outlined
 - **Persistence**: Browser `localStorage` only (`optic-theme`, `optic-settings`, `optic-history`)
 
@@ -159,7 +159,7 @@ All errors return JSON in the shape `{ "error": "Human-readable message" }`:
 | `500` | Upstream detection failure or unreadable model response |
 | `503` | `GEMINI_API_KEY` is not configured in the server environment |
 
-The server performs a single automatic retry (600ms delay) on transient `429` or `5xx` errors before returning an error response.
+The server caches successful results in memory by image SHA-256 hash (up to 32 entries) to save API quota on repeated scans, and performs a single retry (600ms delay) only on transient `5xx` errors (never auto-retrying `429` quota errors).
 
 ---
 
