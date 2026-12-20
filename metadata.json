@@ -1,0 +1,6 @@
+{
+  "name": "Optic",
+  "description": "Snap or upload a photo to detect objects with interactive bounding boxes, confidence scores, and display preferences.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
